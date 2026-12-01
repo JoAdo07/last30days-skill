@@ -120,3 +120,75 @@ def test_every_readme_lists_the_chinese_developer_sources() -> None:
         assert "`--search v2ex`" in vr and "INCLUDE_SOURCES=v2ex" in vr, path.name
         assert jr.count("|") == 3, path.name
         assert vr.count("|") == 3, path.name
+
+
+def _table_cells(text: str) -> list[str]:
+    """The description cells of every table row, with inline code blanked out.
+
+    The first cell holds the source or tool name, which stays the same in every
+    language, and a cell that is only code holds a command, which is not translated
+    either. Neither can be prose that a translation was supposed to rewrite.
+    """
+    cells = []
+    for line in text.splitlines():
+        if not line.startswith("|"):
+            continue
+        for cell in line.strip().strip("|").split("|")[1:]:
+            cell = re.sub(r"`[^`]*`", " CODE ", cell)
+            cells.append(re.sub(r"\s+([.,;:!?])", r"\1", cell))
+    return cells
+
+
+def _split_sentences(cell: str) -> list[str]:
+    return [" ".join(s.split()) for s in re.split(r"(?<=[.!?])\s+", cell) if s.strip()]
+
+
+ENGLISH_FUNCTION_WORDS = frozenset(
+    "the a an of to in on for with when that this from your its is are was were be been "
+    "and or but not no by as at has have had do does did will can may would should could "
+    "they them their which while without into than then it".split()
+)
+
+
+def _looks_like_english_prose(sentence: str) -> bool:
+    """Four or more words, and at least one English function word.
+
+    The function word is what separates a sentence from a list of names that stays the
+    same in every language, such as `DEV Community (dev.to)` or `arXiv + Techmeme + Yahoo
+    Finance`, which are four words each and correctly untranslated.
+    """
+    words = [w.lower() for w in re.findall(r"[A-Za-z][A-Za-z’'-]*", sentence)]
+    return len(words) >= 4 and any(word in ENGLISH_FUNCTION_WORDS for word in words)
+
+
+def test_translated_readmes_carry_no_english_sentences() -> None:
+    """A row copied over in English is the drift the translations are meant to prevent.
+
+    Every English table sentence of four or more words is searched for verbatim in
+    each translated README, which catches a whole row or a single sentence left in
+    English without flagging shared names such as `Digg Score`.
+    """
+    english = READMES["English"]
+    sentences = {
+        sentence
+        for cell in _table_cells(english.read_text(encoding="utf-8"))
+        for sentence in _split_sentences(cell)
+        if _looks_like_english_prose(sentence)
+    }
+    assert sentences, "the English README yielded no table sentences to compare against"
+
+    offenders = []
+    for path in READMES.values():
+        if path == english:
+            continue
+        for cell in _table_cells(path.read_text(encoding="utf-8")):
+            flat = " ".join(cell.split())
+            offenders.extend(
+                f"{path.name}: {sentence}"
+                for sentence in sentences
+                if sentence in flat
+            )
+
+    assert not offenders, "English left untranslated in a translated README:\n" + "\n".join(
+        offenders
+    )

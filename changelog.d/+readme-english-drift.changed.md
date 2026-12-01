@@ -1,0 +1,1 @@
+`tests/test_readme_translations.py` now fails when an English sentence of four or more words appears verbatim in a translated README, the drift that shipped the Juejin and V2EX rows untranslated in #1652. The source-name column and inline code are skipped, so shared product names such as `Digg Score` and command-only cells stay unflagged.
