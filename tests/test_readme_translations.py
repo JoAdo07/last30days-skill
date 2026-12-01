@@ -137,6 +137,34 @@ def _table_cells(text: str) -> list[str]:
     ]
 
 
+def _prose_cells(text: str) -> list[str]:
+    """Body paragraphs outside tables, headings, HTML and fenced code, code spans as CODE.
+
+    Paragraphs, not lines: the READMEs wrap at different columns in each language, so a
+    line-by-line cell would break a sentence where the translation does not. HTML tags
+    are stripped, because the badge block and the demo GIF's alt text carry English
+    inside their attributes in every translation by design.
+    """
+    cells, paragraph, fenced = [], [], False
+    for line in text.splitlines():
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        line = re.sub(r"</?[A-Za-z!][^>]*>", " ", line)
+        line = re.sub(r"`[^`]*`", "CODE", line).strip()
+        if line.startswith(("|", "#")) or not line:
+            if paragraph:
+                cells.append(" ".join(paragraph))
+                paragraph = []
+            continue
+        paragraph.append(line)
+    if paragraph:
+        cells.append(" ".join(paragraph))
+    return [" ".join(cell.split()) for cell in cells]
+
+
 def _split_sentences(cell: str) -> list[str]:
     return [s for s in re.split(r"(?<=[.!?])\s+", cell) if s]
 
@@ -148,49 +176,94 @@ ENGLISH_FUNCTION_WORDS = frozenset(
 )
 
 
-def _looks_like_english_prose(sentence: str) -> bool:
-    """Four or more words, and at least one English function word.
+def _looks_like_english_prose(sentence: str, min_words: int) -> bool:
+    """At least `min_words` words, and at least one English function word.
 
     The function word is what separates a sentence from a list of names that stays the
     same in every language, such as `DEV Community (dev.to)` or `arXiv + Techmeme + Yahoo
     Finance`, which are four words each and correctly untranslated.
     """
     words = [w.lower() for w in re.findall(r"[A-Za-z][A-Za-z’'-]*", sentence)]
-    return len(words) >= 4 and any(word in ENGLISH_FUNCTION_WORDS for word in words)
+    return len(words) >= min_words and any(
+        word in ENGLISH_FUNCTION_WORDS for word in words
+    )
 
 
-def test_translated_readmes_carry_no_english_sentences() -> None:
-    """A row copied over in English is the drift the translations are meant to prevent.
+TABLE_MIN_WORDS = 4
+PROSE_MIN_WORDS = 6
 
-    Every English table sentence of four or more words is searched for in each
-    translated README, which catches a whole row or a single sentence left in English
-    without flagging shared names such as `Digg Score`. The match ignores the closing
-    full stop, because an English clause pasted into a translated cell often loses it,
-    and requires a word boundary, so `Free, no API key` does not match `Free, no API
-    keys` nor `API keychain`.
+
+def _english_patterns(cells: list[str], min_words: int) -> list[tuple[str, re.Pattern[str]]]:
+    """One compiled search per English sentence in these cells.
+
+    The closing full stop is stripped, because an English clause pasted into a translated
+    cell often loses it, and the match requires a word boundary, so `Free, no API key`
+    does not match `Free, no API keys` nor `API keychain`. Sentences collapse to one
+    entry each, so two rows ending the same way report once.
     """
-    english = READMES["English"]
     sentences = {
         sentence
-        for cell in _table_cells(english.read_text(encoding="utf-8"))
+        for cell in cells
         for sentence in _split_sentences(cell)
-        if _looks_like_english_prose(sentence)
+        if _looks_like_english_prose(sentence, min_words)
     }
-    patterns = [
+    return [
         (sentence, re.compile(rf"(?<!\w){re.escape(sentence.rstrip('.!?'))}(?!\w)"))
         for sentence in sentences
     ]
-    assert patterns, "the English README yielded no table sentences to compare against"
 
-    offenders = [
-        f"{path.name}: {sentence}"
-        for path in READMES.values()
-        if path != english
-        for cell in _table_cells(path.read_text(encoding="utf-8"))
+
+def _offenders(patterns, cells: list[str], name: str) -> list[str]:
+    return [
+        f"{name}: {sentence}"
+        for cell in cells
         for sentence, pattern in patterns
         if pattern.search(cell)
     ]
 
+
+def _untranslated_readmes(text_of, patterns) -> list[str]:
+    """Every translated README's hits, as `file: sentence` strings."""
+    english = READMES["English"]
+    return [
+        offender
+        for path in READMES.values()
+        if path != english
+        for offender in _offenders(patterns, text_of(path), path.name)
+    ]
+
+
+def test_translated_readmes_carry_no_english_sentences() -> None:
+    """A row copied over in English is the drift the translations are meant to prevent."""
+    english = READMES["English"]
+    patterns = _english_patterns(
+        _table_cells(english.read_text(encoding="utf-8")), TABLE_MIN_WORDS
+    )
+    assert patterns, "the English README yielded no table sentences to compare against"
+
+    offenders = _untranslated_readmes(
+        lambda path: _table_cells(path.read_text(encoding="utf-8")), patterns
+    )
+    assert not offenders, "English left untranslated in a translated README:\n" + "\n".join(
+        offenders
+    )
+
+
+def test_translated_readmes_carry_no_english_prose() -> None:
+    """The prose outside the tables is translated too, and drift there is easier to miss.
+
+    Six words rather than four: a short prose fragment is more likely to be a shared name
+    than a sentence someone forgot to translate.
+    """
+    english = READMES["English"]
+    patterns = _english_patterns(
+        _prose_cells(english.read_text(encoding="utf-8")), PROSE_MIN_WORDS
+    )
+    assert patterns, "the English README yielded no prose sentences to compare against"
+
+    offenders = _untranslated_readmes(
+        lambda path: _prose_cells(path.read_text(encoding="utf-8")), patterns
+    )
     assert not offenders, "English left untranslated in a translated README:\n" + "\n".join(
         offenders
     )
