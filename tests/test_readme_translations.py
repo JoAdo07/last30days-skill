@@ -123,24 +123,22 @@ def test_every_readme_lists_the_chinese_developer_sources() -> None:
 
 
 def _table_cells(text: str) -> list[str]:
-    """The description cells of every table row, with inline code blanked out.
+    """Every table row's description, code spans replaced by CODE.
 
     The first cell holds the source or tool name, which stays the same in every
     language, and a cell that is only code holds a command, which is not translated
     either. Neither can be prose that a translation was supposed to rewrite.
     """
-    cells = []
-    for line in text.splitlines():
-        if not line.startswith("|"):
-            continue
-        for cell in line.strip().strip("|").split("|")[1:]:
-            cell = re.sub(r"`[^`]*`", " CODE ", cell)
-            cells.append(re.sub(r"\s+([.,;:!?])", r"\1", cell))
-    return cells
+    return [
+        " ".join(re.sub(r"`[^`]*`", "CODE", cell).split())
+        for line in text.splitlines()
+        if line.startswith("|")
+        for cell in line.strip().strip("|").split("|")[1:]
+    ]
 
 
 def _split_sentences(cell: str) -> list[str]:
-    return [" ".join(s.split()) for s in re.split(r"(?<=[.!?])\s+", cell) if s.strip()]
+    return [s for s in re.split(r"(?<=[.!?])\s+", cell) if s]
 
 
 ENGLISH_FUNCTION_WORDS = frozenset(
@@ -164,9 +162,12 @@ def _looks_like_english_prose(sentence: str) -> bool:
 def test_translated_readmes_carry_no_english_sentences() -> None:
     """A row copied over in English is the drift the translations are meant to prevent.
 
-    Every English table sentence of four or more words is searched for verbatim in
-    each translated README, which catches a whole row or a single sentence left in
-    English without flagging shared names such as `Digg Score`.
+    Every English table sentence of four or more words is searched for in each
+    translated README, which catches a whole row or a single sentence left in English
+    without flagging shared names such as `Digg Score`. The match ignores the closing
+    full stop, because an English clause pasted into a translated cell often loses it,
+    and requires a word boundary, so `Free, no API key` does not match `Free, no API
+    keys` nor `API keychain`.
     """
     english = READMES["English"]
     sentences = {
@@ -175,19 +176,20 @@ def test_translated_readmes_carry_no_english_sentences() -> None:
         for sentence in _split_sentences(cell)
         if _looks_like_english_prose(sentence)
     }
-    assert sentences, "the English README yielded no table sentences to compare against"
+    patterns = [
+        (sentence, re.compile(rf"(?<!\w){re.escape(sentence.rstrip('.!?'))}(?!\w)"))
+        for sentence in sentences
+    ]
+    assert patterns, "the English README yielded no table sentences to compare against"
 
-    offenders = []
-    for path in READMES.values():
-        if path == english:
-            continue
-        for cell in _table_cells(path.read_text(encoding="utf-8")):
-            flat = " ".join(cell.split())
-            offenders.extend(
-                f"{path.name}: {sentence}"
-                for sentence in sentences
-                if sentence in flat
-            )
+    offenders = [
+        f"{path.name}: {sentence}"
+        for path in READMES.values()
+        if path != english
+        for cell in _table_cells(path.read_text(encoding="utf-8"))
+        for sentence, pattern in patterns
+        if pattern.search(cell)
+    ]
 
     assert not offenders, "English left untranslated in a translated README:\n" + "\n".join(
         offenders
