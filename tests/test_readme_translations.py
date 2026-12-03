@@ -140,29 +140,25 @@ def _table_cells(text: str) -> list[str]:
 def _prose_cells(text: str) -> list[str]:
     """Body paragraphs outside tables, headings, HTML and fenced code, code spans as CODE.
 
-    Paragraphs, not lines: the READMEs wrap at different columns in each language, so a
-    line-by-line cell would break a sentence where the translation does not. HTML tags
-    are stripped, because the badge block and the demo GIF's alt text carry English
-    inside their attributes in every translation by design.
+    Paragraphs, not lines: 72 of the English README's 199 prose sentences span a line
+    break, and a line-by-line cell could never match one where a translation wraps
+    elsewhere.
+
+    HTML tags are stripped, because the badge block and the demo GIF's alt text carry
+    English inside their attributes in every translation by design.
     """
-    cells, paragraph, fenced = [], [], False
-    for line in text.splitlines():
-        if line.lstrip().startswith("```"):
-            fenced = not fenced
-            continue
-        if fenced:
-            continue
-        line = re.sub(r"</?[A-Za-z!][^>]*>", " ", line)
-        line = re.sub(r"`[^`]*`", "CODE", line).strip()
-        if line.startswith(("|", "#")) or not line:
-            if paragraph:
-                cells.append(" ".join(paragraph))
-                paragraph = []
-            continue
-        paragraph.append(line)
-    if paragraph:
-        cells.append(" ".join(paragraph))
-    return [" ".join(cell.split()) for cell in cells]
+    cells = []
+    for block in text.split("```")[::2]:  # every second slice is fenced code
+        for chunk in re.split(r"\n\s*\n", block):
+            lines = [
+                re.sub(r"`[^`]*`", "CODE", re.sub(r"</?[A-Za-z!][^>]*>", " ", line))
+                for line in chunk.splitlines()
+                if not line.startswith(("|", "#"))
+            ]
+            cell = " ".join(" ".join(lines).split())
+            if cell:
+                cells.append(cell)
+    return cells
 
 
 def _split_sentences(cell: str) -> list[str]:
@@ -213,23 +209,16 @@ def _english_patterns(cells: list[str], min_words: int) -> list[tuple[str, re.Pa
     ]
 
 
-def _offenders(patterns, cells: list[str], name: str) -> list[str]:
-    return [
-        f"{name}: {sentence}"
-        for cell in cells
-        for sentence, pattern in patterns
-        if pattern.search(cell)
-    ]
-
-
-def _untranslated_readmes(text_of, patterns) -> list[str]:
+def _untranslated_readmes(extract, patterns) -> list[str]:
     """Every translated README's hits, as `file: sentence` strings."""
     english = READMES["English"]
     return [
-        offender
+        f"{path.name}: {sentence}"
         for path in READMES.values()
         if path != english
-        for offender in _offenders(patterns, text_of(path), path.name)
+        for cell in extract(path.read_text(encoding="utf-8"))
+        for sentence, pattern in patterns
+        if pattern.search(cell)
     ]
 
 
@@ -241,9 +230,7 @@ def test_translated_readmes_carry_no_english_sentences() -> None:
     )
     assert patterns, "the English README yielded no table sentences to compare against"
 
-    offenders = _untranslated_readmes(
-        lambda path: _table_cells(path.read_text(encoding="utf-8")), patterns
-    )
+    offenders = _untranslated_readmes(_table_cells, patterns)
     assert not offenders, "English left untranslated in a translated README:\n" + "\n".join(
         offenders
     )
@@ -261,9 +248,7 @@ def test_translated_readmes_carry_no_english_prose() -> None:
     )
     assert patterns, "the English README yielded no prose sentences to compare against"
 
-    offenders = _untranslated_readmes(
-        lambda path: _prose_cells(path.read_text(encoding="utf-8")), patterns
-    )
+    offenders = _untranslated_readmes(_prose_cells, patterns)
     assert not offenders, "English left untranslated in a translated README:\n" + "\n".join(
         offenders
     )
