@@ -140,9 +140,10 @@ def _table_cells(text: str) -> list[str]:
 def _prose_cells(text: str) -> list[str]:
     """Body paragraphs outside tables, headings, HTML and fenced code, code spans as CODE.
 
-    Paragraphs, not lines: 72 of the English README's 199 prose sentences span a line
-    break, and a line-by-line cell could never match one where a translation wraps
-    elsewhere.
+    Paragraphs, not lines: each README wraps at its own column, so one sentence can be
+    split across two lines in one file and sit on one line in another. A line-by-line
+    cell could never be matched across files; joining the paragraph first makes the
+    comparison independent of where the wrap falls.
 
     HTML tags are stripped, because the badge block and the demo GIF's alt text carry
     English inside their attributes in every translation by design.
